@@ -1147,7 +1147,7 @@ function listen(){
 var GKEYS={num:["value","installment_value","installments","installments_paid","borrowed","goal","saved_start","price"],bool:["paid","done","bought","have"],str:["date","category","text","month","first_month","deadline","time","quantity"]};
 function gschema(sc){
  if(!sc||typeof sc!=="object")return {type:"string"};
- var o={type:String(sc.type||"string").toLowerCase()};
+ var o={type:String(sc.type||"string").toUpperCase()};
  if(sc.description)o.description=sc.description;
  if(sc.enum)o.enum=sc.enum.map(String);
  if(o.type==="array")o.items=gschema(sc.items||{type:"string"});
@@ -1188,7 +1188,7 @@ async function geminiSample(hist,opts){
  var acc="";
  for(var it=0;it<6;it++){
   var body={contents:contents,generationConfig:{temperature:0.6}};
-  if(decl.length)body.tools=[{functionDeclarations:decl}];
+  if(decl.length){body.tools=[{functionDeclarations:decl}];body.toolConfig={functionCallingConfig:{mode:"AUTO"}};}
   var r=await gcall(body);
   var cand=r.candidates&&r.candidates[0];
   if(!cand||!cand.content){var why=(r.promptFeedback&&r.promptFeedback.blockReason)||(cand&&cand.finishReason)||"vazio";throw {code:"empty",message:"A IA não respondeu ("+why+")."}}
