@@ -108,7 +108,7 @@ input:focus,select:focus,textarea:focus{outline:0;border-color:#5b8cff;box-shado
 
 <div class="wrap" id="app" hidden>
 <div style="display:flex;justify-content:space-between;align-items:center"><h1>Minha rotina e finanças</h1><button class="add ghost" style="width:auto;margin:0;padding:6px 14px" onclick="logout()">Sair</button></div>
-<button class="add ghost" id="bbio" onclick="bioToggle()" hidden style="margin:0 0 12px">Ativar biometria</button>
+<button id="bbio" hidden style="display:none"></button>
 <button class="add ghost" id="back" hidden onclick="go('home')" style="width:auto;margin:0 0 12px;padding:6px 14px">‹ Início</button>
 <section id="home">
 <button class="hbtn" onclick="go('rot')"><b>📅 Minha rotina</b><small id="hrot"></small></button>
@@ -765,11 +765,7 @@ async function schedNoti(){
 }
 async function bioAvail(){var B=getBio();if(!B)return false;try{var r=await B.isAvailable();return !!(r&&r.isAvailable)}catch(e){return false}}
 function bioFlag(){try{return localStorage.getItem("cf-bio")}catch(e){return null}}
-async function bioUi(){
- var b=$("bbio");
- if(!(await bioAvail())){b.hidden=true;return}
- b.hidden=false;b.textContent=bioFlag()===cur?"Desativar biometria":"Ativar biometria";
-}
+async function bioUi(){var b=$("bbio");if(b)b.hidden=true}
 async function bioToggle(){
  var B=getBio();if(!B||!cur)return;
  try{
@@ -792,6 +788,47 @@ async function bioLogin(){
   if(newMode)swGate();
   $("un").value=c.username;$("pw").value=c.password;await gate();
  }catch(e){}
+}
+
+function NMIC(){return window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.SpeechRecognition}
+async function autoPerms(){
+ if(!cur)return;
+ var flag="cf-perms-"+cur,done="";try{done=localStorage.getItem(flag)||""}catch(e){}
+ /* 1) biometria: automática para quem tem cadastro, sem botão */
+ try{
+  var B=getBio();
+  if(B&&lastPw&&bioFlag()!==cur&&done.indexOf("b")<0&&await bioAvail()){
+   try{
+    await B.setCredentials({username:cur,password:lastPw,server:SRV});
+    localStorage.setItem("cf-bio",cur);toast("Pronto! Da próxima vez você entra com a biometria.");
+   }catch(e){}
+   done+="b";
+  }
+ }catch(e){}
+ /* 2) notificação */
+ try{
+  var N=getNoti();
+  if(N&&done.indexOf("n")<0){
+   var pn=await N.checkPermissions();
+   if(pn.display!=="granted")await N.requestPermissions();
+   done+="n";
+  }
+ }catch(e){}
+ /* 3) microfone */
+ try{
+  var M=NMIC();
+  if(M&&done.indexOf("m")<0){
+   var pm=await M.checkPermissions();
+   if(!pm||pm.speechRecognition!=="granted")await M.requestPermissions();
+   done+="m";
+  }else if(!M&&done.indexOf("m")<0&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia){
+   try{var st=await navigator.mediaDevices.getUserMedia({audio:true});st.getTracks().forEach(function(t){t.stop()})}catch(e){}
+   done+="m";
+  }
+ }catch(e){}
+ try{localStorage.setItem(flag,done)}catch(e){}
+ try{bioUi()}catch(e){}
+ try{schedNoti()}catch(e){}
 }
 async function bioInit(){
  if(bioFlag()&&await bioAvail()){$("bbtn").hidden=false;bioLogin()}
@@ -991,7 +1028,7 @@ var UPD={pantry:{text:"t",quantity:"q",price:"p",have:"have"},entries:{value:"v"
 var NUMF={pantry:["p"],entries:["v"],bills:["v"],debts:["p","n","paid","b"],dreams:["g","s0"],shop:["p"]};
 var SECENUM=Object.keys(SEC_MAP);
 function findBy(list,id){var s=String(id);return list.filter(function(x){return String(x.id)===s})[0]}
-function aiFinish(){addedAI++;save();render()}
+function aiFinish(){addedAI++;save();refreshAll()}
 function aiList(sec){
  var o=[],all=!sec||sec==="all",cm=ym(today());
  function L(name,arr,f){if(all||sec===name)o.push("## "+name+"\n"+(arr.map(f).join("\n")||"(vazio)"))}
@@ -1005,11 +1042,25 @@ function aiList(sec){
  L("shop",S.shop,function(x){return x.id+"|"+x.t+"|"+(x.p||0)+"|"+(x.done?"comprado":"pendente")});
  return o.join("\n");
 }
+
+function refreshAll(){
+ try{render()}catch(e){}
+ try{renderRot()}catch(e){}
+ try{renderPantry()}catch(e){}
+ try{renderShop()}catch(e){}
+ try{renderHome()}catch(e){}
+}
 var AI_TOOLS=[
  {name:"remember_about_user",description:"Guarda fatos que o usuário contou sobre a própria situação (renda, trabalho, dívidas, metas, rotina, preferências) para lembrar nas próximas conversas. Frases curtas.",inputSchema:{type:"object",properties:{notes:{type:"array",items:{type:"string"}}},required:["notes"]},
   execute:function(i){S.perfil=S.perfil||[];var n=0;(i.notes||[]).slice(0,10).forEach(function(x){x=String(x||"").replace(/\s+/g," ").trim().slice(0,160);if(x&&S.perfil.indexOf(x)<0){S.perfil.push(x);n++}});if(S.perfil.length>40)S.perfil=S.perfil.slice(-40);save();return n+" anotações salvas"}},
  {name:"add_tasks",description:"Adiciona tarefas de rotina na agenda do usuário.",inputSchema:{type:"object",properties:{tasks:{type:"array",items:{type:"object",properties:{date:{type:"string",description:"AAAA-MM-DD"},time:{type:"string",description:"HH:MM"},category:{type:"string",enum:Object.keys(RC)},text:{type:"string"},ingredients:{type:"array",items:{type:"string"},description:"só para refeições (comida): ingredientes principais, nomes curtos"}},required:["date","text"]}}},required:["tasks"]},
-  execute:function(i){var n=0;(i.tasks||[]).slice(0,120).forEach(function(t){if(/^\d{4}-\d{2}-\d{2}$/.test(t.date||"")&&t.text){S.tasks.push({id:Date.now()+Math.random(),date:t.date,time:/^\d{2}:\d{2}$/.test(t.time||"")?t.time:"",cat:RC[t.category]?t.category:"outro",text:String(t.text).slice(0,200),done:false,ing:ingOf(t)});n++}});addedAI+=n;save();return n+" tarefas adicionadas"}},
+  execute:function(i){var n=0,first="",arr=Array.isArray(i.tasks)?i.tasks:[];arr.slice(0,150).forEach(function(t){
+    if(!t||typeof t!=="object")return;
+    var d=String(t.date||"").trim(),tx=String(t.text||"").trim();
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!tx)return;
+    S.tasks.push({id:Date.now()+Math.random(),date:d,time:/^\d{2}:\d{2}$/.test(t.time||"")?t.time:"",cat:RC[t.category]?t.category:"outro",text:tx.slice(0,200),done:false,ing:ingOf(t)});n++;if(!first||d<first)first=d});
+   if(!n)throw new Error("Nenhuma tarefa foi criada: confira que date está no formato AAAA-MM-DD e que text está preenchido.");
+   addedAI+=n;rday=first;save();return n+" tarefas criadas, a partir de "+first}},
  {name:"add_objectives",description:"Adiciona objetivos pessoais à lista de objetivos.",inputSchema:{type:"object",properties:{objectives:{type:"array",items:{type:"string"}}},required:["objectives"]},
   execute:function(i){var n=0;(i.objectives||[]).slice(0,20).forEach(function(o){if(o){S.objs.push({id:Date.now()+Math.random(),text:String(o).slice(0,200),done:false});n++}});addedAI+=n;save();return n+" objetivos adicionados"}},
  {name:"clear_day",description:"Remove todas as tarefas de rotina de uma data. Só use se o usuário pedir para refazer o dia.",inputSchema:{type:"object",properties:{date:{type:"string"}},required:["date"]},
@@ -1086,7 +1137,7 @@ async function askAI(text){
   var li=hist.length-1;
   hist[li].content=AI_INSTR+(voiceMode?"\n\nMODO VOZ ATIVO: o usuário está conversando por voz e sua resposta será LIDA EM VOZ ALTA. Responda em 1 a 3 frases curtas, tom de conversa de amigo, sem listas, emojis, markdown ou símbolos. Uma pergunta por vez. Faça as ações com as ferramentas normalmente e só diga o resultado.":"")+"\n\n=== DADOS ATUAIS DO APP (fonte da verdade) ===\n"+aiContext()+"\n\n=== CONVERSA ===\n"+(li>0?hist.slice(0,li).map(function(m){return (m.role==="user"?"Usuário: ":"Você: ")+m.content}).join("\n")+"\n\n":"")+"Usuário (mensagem atual): "+hist[li].content;
   hist=[hist[li]];
-  var tools=AI_TOOLS.map(function(t){return{name:t.name,description:t.description,inputSchema:t.inputSchema,execute:function(i){var r=t.execute(i);var l=(ACT_LBL[t.name]||"✔ Feito");if(t.name!=="list_all"&&rep.acts.indexOf(l)<0){rep.acts.push(l);paintLast(rep)}render();return r}}});
+  var tools=AI_TOOLS.map(function(t){return{name:t.name,description:t.description,inputSchema:t.inputSchema,execute:function(i){var r=t.execute(i);var l=(ACT_LBL[t.name]||"✔ Feito");if(t.name!=="list_all"&&rep.acts.indexOf(l)<0){rep.acts.push(l);paintLast(rep)}refreshAll();return r}}});
   var r=await sample(hist,{cache:false,tools:tools,onText:function(o){rep.content=o.text;paintLast(rep)}});
   rep.content=r.text||rep.content;
   if(!rep.content&&rep.acts.length)rep.content="Pronto! Já fiz as alterações.";
@@ -1094,7 +1145,7 @@ async function askAI(text){
   rep.content=e&&e.code==="nokey"?"Falta ativar a IA. Role até “🔑 Chave da IA” aqui embaixo, cole sua chave grátis e toque em Salvar e testar.":e&&e.code==="bad_key"?"A chave da IA não foi aceita. Confira em “🔑 Chave da IA” aqui embaixo.":e&&e.code==="rate_limited"?"Atingi o limite grátis por agora. Espere um minuto e tente de novo.":e&&e.code==="network"?"Não consegui falar com o Google ("+String(e.message||"").trim().slice(0,60)+"). Abra o arquivo direto no Chrome, fora do app do Claude, e confira em “🔑 Chave da IA” aqui embaixo.":(rep.acts.length?"Deu um erro no meio, mas já fiz isto:":"A IA não respondeu agora"+(e&&e.message?" ("+String(e.message).slice(0,120)+")":"")+". Tente de novo.");
  }
  if(S.chat.length>60)S.chat=S.chat.slice(-60);
- busyAI=false;save();renderChat();render();afterReply(rep.content);
+ busyAI=false;save();renderChat();refreshAll();afterReply(rep.content);
 }
 var recog=null,voiceMode=false,emptyN=0;
 function NSR(){return window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.SpeechRecognition}
@@ -1147,7 +1198,7 @@ function listen(){
 var GKEYS={num:["value","installment_value","installments","installments_paid","borrowed","goal","saved_start","price"],bool:["paid","done","bought","have"],str:["date","category","text","month","first_month","deadline","time","quantity"]};
 function gschema(sc){
  if(!sc||typeof sc!=="object")return {type:"string"};
- var o={type:String(sc.type||"string").toUpperCase()};
+ var o={type:String(sc.type||"string").toLowerCase()};
  if(sc.description)o.description=sc.description;
  if(sc.enum)o.enum=sc.enum.map(String);
  if(o.type==="array")o.items=gschema(sc.items||{type:"string"});
@@ -1188,7 +1239,7 @@ async function geminiSample(hist,opts){
  var acc="";
  for(var it=0;it<6;it++){
   var body={contents:contents,generationConfig:{temperature:0.6}};
-  if(decl.length){body.tools=[{functionDeclarations:decl}];body.toolConfig={functionCallingConfig:{mode:"AUTO"}};}
+  if(decl.length)body.tools=[{functionDeclarations:decl}];
   var r=await gcall(body);
   var cand=r.candidates&&r.candidates[0];
   if(!cand||!cand.content){var why=(r.promptFeedback&&r.promptFeedback.blockReason)||(cand&&cand.finishReason)||"vazio";throw {code:"empty",message:"A IA não respondeu ("+why+")."}}
@@ -1399,7 +1450,7 @@ async function gate(){
  }catch(x){e.textContent="Não foi possível entrar. Erro: "+(x&&x.name?x.name+" - "+(x.message||""):String(x));return}
  finally{$("gbtn").disabled=false;e.style.color="";if(e.textContent==="Aguarde...")e.textContent=""}
  lastPw=pw;
- $("gate").hidden=true;$("app").hidden=false;$("pw").value="";$("pw2").value="";render();go("home");welcome(newMode);bioUi();
+ $("gate").hidden=true;$("app").hidden=false;$("pw").value="";$("pw2").value="";render();go("home");welcome(newMode);bioUi();setTimeout(autoPerms,900);
  try{localStorage.setItem("cf-t","1");localStorage.removeItem("cf-t")}catch(x){toast("Atenção: este modo de abrir não guarda dados. Ao fechar, você perde tudo. Abra pelo link no Safari.",9000)}
 }
 function logout(){
